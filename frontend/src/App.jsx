@@ -7,23 +7,7 @@ import {
 } from "react-router-dom";
 
 import Navbar from "./components/Navbar";
-
-function Home() {
-  return (
-    <main>
-      <h1>Welcome to OnboardIQ</h1>
-
-      <p>
-        Complete your customer onboarding application
-        with intelligent guidance.
-      </p>
-
-      <NavLink to="/apply">
-        Start Application
-      </NavLink>
-    </main>
-  );
-}
+import Home from "./pages/Home";
 
 function ApplicationForm() {
   return (
@@ -56,10 +40,7 @@ function NotFound() {
   return (
     <main>
       <h1>404 - Page Not Found</h1>
-
-      <NavLink to="/">
-        Return to Home
-      </NavLink>
+      <NavLink to="/">Return to Home</NavLink>
     </main>
   );
 }
@@ -67,11 +48,9 @@ function NotFound() {
 function App() {
   return (
     <BrowserRouter>
-
       <Navbar />
 
       <Routes>
-
         <Route path="/" element={<Home />} />
 
         <Route
@@ -90,9 +69,7 @@ function App() {
         />
 
         <Route path="*" element={<NotFound />} />
-
       </Routes>
-
     </BrowserRouter>
   );
 }
