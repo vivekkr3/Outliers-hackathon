@@ -6,17 +6,11 @@ import {
   NavLink
 } from "react-router-dom";
 
+import ApplicationForm from "./pages/ApplicationForm";
 import Navbar from "./components/Navbar";
 import Home from "./pages/Home";
 
-function ApplicationForm() {
-  return (
-    <main>
-      <h1>Customer Application</h1>
-      <p>Complete your onboarding details.</p>
-    </main>
-  );
-}
+
 
 function ApplicationStatus() {
   return (
