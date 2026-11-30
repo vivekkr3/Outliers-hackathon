@@ -6,36 +6,7 @@ import {
   NavLink
 } from "react-router-dom";
 
-import { ShieldCheck } from "lucide-react";
-
-function Navbar() {
-  return (
-    <nav className="navbar">
-      <NavLink to="/" className="logo">
-        <ShieldCheck size={30} />
-        <span>OnboardIQ</span>
-      </NavLink>
-
-      <div className="nav-links">
-        <NavLink to="/" end>
-          Home
-        </NavLink>
-
-        <NavLink to="/apply">
-          Apply Now
-        </NavLink>
-
-        <NavLink to="/status">
-          Track Application
-        </NavLink>
-
-        <NavLink to="/admin">
-          Employee Portal
-        </NavLink>
-      </div>
-    </nav>
-  );
-}
+import Navbar from "./components/Navbar";
 
 function Home() {
   return (
@@ -85,7 +56,10 @@ function NotFound() {
   return (
     <main>
       <h1>404 - Page Not Found</h1>
-      <NavLink to="/">Return to Home</NavLink>
+
+      <NavLink to="/">
+        Return to Home
+      </NavLink>
     </main>
   );
 }
@@ -93,9 +67,11 @@ function NotFound() {
 function App() {
   return (
     <BrowserRouter>
+
       <Navbar />
 
       <Routes>
+
         <Route path="/" element={<Home />} />
 
         <Route
@@ -114,7 +90,9 @@ function App() {
         />
 
         <Route path="*" element={<NotFound />} />
+
       </Routes>
+
     </BrowserRouter>
   );
 }
