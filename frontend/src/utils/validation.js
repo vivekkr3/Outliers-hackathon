@@ -43,6 +43,11 @@ export function validateDocument(file) {
     return "Document is required.";
   }
 
+  // If already uploaded and stored in Cloudinary/MongoDB
+  if (file.cloudinaryAssetId || file.cloudinaryPublicId || file.isUploaded) {
+    return "";
+  }
+
   const allowedTypes = [
     "application/pdf",
     "image/jpeg",

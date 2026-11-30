@@ -1,6 +1,5 @@
-
-import { useState } from "react";
-
+import { useState, useEffect } from "react";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import {
   User,
   FileText,
@@ -9,7 +8,10 @@ import {
   ArrowLeft,
   CheckCircle,
   AlertCircle,
-  Upload
+  Upload,
+  Save,
+  Clock,
+  Sparkles
 } from "lucide-react";
 
 import {
@@ -19,24 +21,39 @@ import {
   validateDocument
 } from "../utils/validation";
 
+import DocumentUploader from "../components/DocumentUploader";
+import CompletenessCard from "../components/CompletenessCard";
+import AIAssistant from "../components/AIAssistant";
+import { applicationService } from "../services/applicationService";
+import { documentService } from "../services/documentService";
+import { useAuth } from "../context/AuthContext";
+
 import "./ApplicationForm.css";
 
 const steps = [
-  {
-    title: "Personal Details",
-    icon: User
-  },
-  {
-    title: "Documents",
-    icon: FileText
-  },
-  {
-    title: "Review & Submit",
-    icon: ClipboardCheck
-  }
+  { title: "Personal Details", icon: User },
+  { title: "Documents", icon: FileText },
+  { title: "Review & Submit", icon: ClipboardCheck }
 ];
 
+// Map frontend document keys to backend document types
+const DOC_KEY_TO_TYPE = {
+  identityProof: "IDENTITY_PROOF",
+  addressProof: "ADDRESS_PROOF",
+  incomeProof: "INCOME_PROOF"
+};
+
+const DOC_TYPE_TO_KEY = {
+  IDENTITY_PROOF: "identityProof",
+  ADDRESS_PROOF: "addressProof",
+  INCOME_PROOF: "incomeProof"
+};
+
 function ApplicationForm() {
+  const [searchParams] = useSearchParams();
+  const editId = searchParams.get("edit");
+  const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
 
   const [formData, setFormData] = useState({
     ...initialApplication,
@@ -46,87 +63,182 @@ function ApplicationForm() {
   });
 
   const [step, setStep] = useState(1);
-
   const [touched, setTouched] = useState({});
-
   const [fileErrors, setFileErrors] = useState({});
-
-  const [submitted, setSubmitted] = useState(false);
+  const [uploadingDocs, setUploadingDocs] = useState({});
+  const [uploadProgress, setUploadProgress] = useState({});
+  const [serverApp, setServerApp] = useState(null);
+  const [uploadedMeta, setUploadedMeta] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [lastSaved, setLastSaved] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [submittedApp, setSubmittedApp] = useState(null);
 
   const validation = validateApplication(formData);
+  const requiredDocuments = getRequiredDocuments(formData.service);
 
-  const requiredDocuments = getRequiredDocuments(
-    formData.service
-  );
+  // If editId is provided or current user has an active draft, load it
+  useEffect(() => {
+    async function loadDraft() {
+      if (editId) {
+        try {
+          const app = await applicationService.getApplication(editId);
+          setServerApp(app);
+          const docsMap = { ...initialApplication.documents };
+          const metaMap = {};
+
+          if (app.documents && app.documents.length > 0) {
+            app.documents.forEach((d) => {
+              const k = DOC_TYPE_TO_KEY[d.documentType];
+              if (k) {
+                docsMap[k] = { isUploaded: true, originalName: d.originalName, ...d };
+                metaMap[k] = d;
+              }
+            });
+          }
+
+          setFormData({
+            name: app.fullName || "",
+            email: app.email || "",
+            phone: app.phone || "",
+            address: app.address || "",
+            service: (app.serviceType || "standard").toLowerCase(),
+            documents: docsMap
+          });
+          setUploadedMeta(metaMap);
+        } catch (err) {
+          console.error("Failed to load application to edit:", err);
+        }
+      }
+    }
+    loadDraft();
+  }, [editId]);
 
   // Handle input changes
-
   function handleChange(e) {
-
     const { name, value } = e.target;
-
     setFormData((previous) => ({
       ...previous,
       [name]: value
     }));
-
   }
 
-  // Mark a field as visited
-
+  // Mark field as visited
   function handleBlur(e) {
-
     const { name } = e.target;
-
     setTouched((previous) => ({
       ...previous,
       [name]: true
     }));
-
   }
 
-  // Return error message for a field
-
+  // Return field error
   function getError(name) {
-
-    const requirement = validation.requirements.find(
-      (item) => item.key === name
-    );
-
+    const requirement = validation.requirements.find((item) => item.key === name);
     if (touched[name] && requirement && !requirement.valid) {
       return requirement.message;
     }
-
     return "";
-
   }
 
-  // Handle document selection
+  // Save draft to backend
+  async function handleSaveDraft() {
+    setSaving(true);
+    setSubmitError("");
+    try {
+      const payload = {
+        fullName: formData.name,
+        email: formData.email,
+        phone: formData.phone,
+        address: formData.address,
+        serviceType: (formData.service || "standard").toUpperCase()
+      };
 
-  function handleDocumentUpload(key, file) {
+      let res;
+      if (serverApp?._id) {
+        res = await applicationService.updateApplication(serverApp._id, payload);
+      } else {
+        res = await applicationService.createApplication(payload);
+      }
 
+      setServerApp(res);
+      setLastSaved(new Date());
+      return res;
+    } catch (err) {
+      setSubmitError(err.message || "Failed to save draft to server.");
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Handle document file selection & real Cloudinary upload
+  async function handleDocumentSelect(key, file) {
     if (!file) return;
 
     const error = validateDocument(file);
+    if (error) {
+      setFileErrors((prev) => ({ ...prev, [key]: error }));
+      return;
+    }
 
-    setFileErrors((previous) => ({
-      ...previous,
-      [key]: error
-    }));
-
-    setFormData((previous) => ({
-      ...previous,
+    setFileErrors((prev) => ({ ...prev, [key]: "" }));
+    setFormData((prev) => ({
+      ...prev,
       documents: {
-        ...previous.documents,
-        [key]: error ? null : file
+        ...prev.documents,
+        [key]: file
       }
     }));
 
+    // If application already exists or can be created as draft, upload to Cloudinary immediately
+    try {
+      let currentApp = serverApp;
+      if (!currentApp?._id) {
+        currentApp = await handleSaveDraft();
+      }
+
+      if (currentApp?._id) {
+        setUploadingDocs((prev) => ({ ...prev, [key]: true }));
+        const docType = DOC_KEY_TO_TYPE[key] || "IDENTITY_PROOF";
+
+        const uploadRes = await documentService.uploadDocument(
+          currentApp._id,
+          docType,
+          file,
+          (percent) => {
+            setUploadProgress((prev) => ({ ...prev, [key]: percent }));
+          }
+        );
+
+        setUploadedMeta((prev) => ({ ...prev, [key]: uploadRes.document }));
+        setFormData((prev) => ({
+          ...prev,
+          documents: {
+            ...prev.documents,
+            [key]: { isUploaded: true, originalName: file.name, ...uploadRes.document }
+          }
+        }));
+      }
+    } catch (err) {
+      console.warn("Cloudinary upload deferred or failed:", err);
+      // Even if upload failed, local file is kept for form validation
+    } finally {
+      setUploadingDocs((prev) => ({ ...prev, [key]: false }));
+    }
   }
 
-  // Remove selected document
-
-  function removeDocument(key) {
+  // Remove document
+  async function removeDocument(key) {
+    const meta = uploadedMeta[key];
+    if (meta && serverApp?._id) {
+      try {
+        await documentService.deleteDocument(serverApp._id, meta._id);
+      } catch (err) {
+        console.warn("Failed to delete document from backend:", err);
+      }
+    }
 
     setFormData((previous) => ({
       ...previous,
@@ -136,64 +248,74 @@ function ApplicationForm() {
       }
     }));
 
+    setUploadedMeta((prev) => {
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+
     setFileErrors((previous) => ({
       ...previous,
       [key]: ""
     }));
-
   }
 
-  // Move to next step
-
+  // Step Navigation
   function nextStep() {
-
-    const currentErrors = validation.missing.filter(
-      (item) => item.step === step
-    );
+    const currentErrors = validation.missing.filter((item) => item.step === step);
 
     if (currentErrors.length > 0) {
-
       const newTouched = {};
-
       currentErrors.forEach((item) => {
         newTouched[item.key] = true;
       });
-
       setTouched((previous) => ({
         ...previous,
         ...newTouched
       }));
-
       return;
+    }
 
+    // Auto-save draft when advancing from personal details to documents
+    if (step === 1 && !serverApp?._id) {
+      handleSaveDraft();
     }
 
     setStep((previous) => Math.min(previous + 1, 3));
-
   }
-
-  // Move to previous step
 
   function previousStep() {
-
     setStep((previous) => Math.max(previous - 1, 1));
-
   }
 
-  // Handle simulated submission
-
-  function handleSubmit() {
-
+  // Final submission to backend
+  async function handleSubmit() {
     if (!validation.canSubmit) return;
 
-    setSubmitted(true);
+    setSubmitting(true);
+    setSubmitError("");
 
+    try {
+      let currentApp = serverApp;
+      if (!currentApp?._id) {
+        currentApp = await handleSaveDraft();
+      }
+
+      if (!currentApp?._id) {
+        throw new Error("Unable to save application draft prior to submission.");
+      }
+
+      const res = await applicationService.submitApplication(currentApp._id);
+      setSubmittedApp(res.application || currentApp);
+    } catch (err) {
+      setSubmitError(err.message || "Submission failed. Please check requirements and try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
-  // Fill synthetic information for demonstration
-
+  // Fill synthetic info for quick testing
   function fillSampleData() {
-
     setFormData((previous) => ({
       ...previous,
       name: "Alex Sample",
@@ -202,494 +324,420 @@ function ApplicationForm() {
       address: "21 Sample Street, Demo City",
       service: "standard"
     }));
-
   }
 
   // Reset form
-
   function resetApplication() {
-
     setFormData({
       ...initialApplication,
-      documents: {
-        ...initialApplication.documents
-      }
+      documents: { ...initialApplication.documents }
     });
-
+    setServerApp(null);
+    setUploadedMeta({});
     setStep(1);
     setTouched({});
     setFileErrors({});
-    setSubmitted(false);
-
+    setSubmittedApp(null);
   }
 
   // Submission success screen
-
-  if (submitted) {
-
+  if (submittedApp) {
     return (
-      <main className="submission-success">
-
-        <div className="card success-card">
-
-          <CheckCircle
-            size={75}
-            className="text-success"
-          />
-
-          <h1>Application Submitted!</h1>
-
-          <p>
-            All required information has passed
-            frontend validation.
+      <main className="submission-success" style={{ maxWidth: '600px', margin: '40px auto' }}>
+        <div className="card success-card" style={{ textAlign: 'center', padding: '40px' }}>
+          <CheckCircle size={75} className="text-success" style={{ margin: '0 auto 16px', color: 'var(--success)' }} />
+          <h1 style={{ fontSize: '1.8rem', marginBottom: '8px' }}>Application Submitted!</h1>
+          <p style={{ marginBottom: '12px' }}>
+            Your application reference ID is:
           </p>
-
-          <p className="text-muted">
-            This is a simulated submission.
-            Backend integration is pending.
-          </p>
-
-          <button
-            className="btn btn-primary"
-            onClick={resetApplication}
+          <div
+            style={{
+              display: 'inline-block',
+              backgroundColor: 'var(--primary-light)',
+              color: 'var(--primary-dark)',
+              padding: '8px 16px',
+              borderRadius: '8px',
+              fontWeight: 800,
+              fontSize: '1.2rem',
+              letterSpacing: '0.04em',
+              marginBottom: '20px'
+            }}
           >
-            Start Another Application
-          </button>
+            {submittedApp.applicationId || submittedApp._id}
+          </div>
+          <p className="text-muted" style={{ fontSize: '0.9rem', marginBottom: '24px' }}>
+            All required information and documents have passed deterministic validation. Our compliance team will review your application shortly.
+          </p>
 
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => navigate(`/status?id=${submittedApp.applicationId || submittedApp._id}`)}
+            >
+              Track Application Status
+              <ArrowRight size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={resetApplication}
+            >
+              Start Another Application
+            </button>
+          </div>
         </div>
-
       </main>
     );
-
   }
 
   return (
-
     <main className="application-page">
-
       {/* Page Heading */}
-
       <div className="application-heading">
-
         <div>
-          <h1>Customer Application</h1>
-
+          <h1>Customer Onboarding Application</h1>
           <p>
-            Complete all required information
-            before submitting your application.
+            Complete the 3-step application. Real-time deterministic validation and AI assistance ensure first-time completeness.
           </p>
         </div>
 
-        {step === 1 && (
+        <div style={{ display: 'flex', gap: '8px' }}>
           <button
             type="button"
             className="btn btn-secondary"
             onClick={fillSampleData}
+            style={{ fontSize: '0.85rem' }}
           >
             Fill Sample Data
           </button>
-        )}
-
+        </div>
       </div>
 
-      {/* Step Navigation */}
+      {submitError && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            backgroundColor: '#fef2f2',
+            color: 'var(--danger)',
+            border: '1px solid #fecaca',
+            padding: '12px 16px',
+            borderRadius: '8px',
+            marginBottom: '20px',
+            fontSize: '0.9rem'
+          }}
+        >
+          <AlertCircle size={18} />
+          {submitError}
+        </div>
+      )}
 
+      {/* Step Indicators */}
       <div className="application-stepper">
-
         {steps.map((item, index) => {
-
-          const Icon = item.icon;
           const stepNumber = index + 1;
+          const Icon = item.icon;
+          const isActive = step === stepNumber;
+          const isCompleted = step > stepNumber;
 
           return (
-
             <div
               key={item.title}
-              className={`application-step ${
-                step === stepNumber ? "active" : ""
-              } ${
-                step > stepNumber ? "completed" : ""
-              }`}
+              className={`application-step ${isActive ? "active" : ""} ${isCompleted ? "completed" : ""}`}
             >
-
               <div className="step-icon">
-
-                {step > stepNumber ? (
-                  <CheckCircle size={23} />
-                ) : (
-                  <Icon size={23} />
-                )}
-
+                {isCompleted ? <CheckCircle size={24} /> : <Icon size={24} />}
               </div>
-
               <div>
-
                 <small>Step {stepNumber}</small>
-
                 <strong>{item.title}</strong>
-
               </div>
-
             </div>
-
           );
-
         })}
-
       </div>
 
+      {/* Form and Sidebar Layout */}
       <div className="application-layout">
-
-        {/* Main Form */}
-
+        {/* Form Body */}
         <div className="card application-card">
-
-          {/* STEP 1 */}
-
+          {/* Step 1: Personal Details */}
           {step === 1 && (
-
             <>
-
-              <h2>Personal Information</h2>
-
+              <h2>1. Personal Details</h2>
               <p className="form-description">
-                Enter your customer details.
-                All fields are mandatory.
+                Please enter your personal contact information and choose your service tier.
               </p>
 
-              <div className="form-group">
-
-                <label htmlFor="name">
-                  Full Name *
-                </label>
-
-                <input
-                  id="name"
-                  name="name"
-                  value={formData.name}
-                  onChange={handleChange}
-                  onBlur={handleBlur}
-                  placeholder="Enter full name"
-                  className={getError("name") ? "error" : ""}
-                />
-
-                {getError("name") && (
-                  <span className="error-message">
-                    {getError("name")}
-                  </span>
-                )}
-
-              </div>
-
-              <div className="grid-two">
+              <div className="form-grid">
+                <div className="form-group">
+                  <label htmlFor="name">Full Name *</label>
+                  <input
+                    id="name"
+                    name="name"
+                    type="text"
+                    value={formData.name}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    placeholder="Alex Sample"
+                    className={getError("name") ? "input-error" : ""}
+                  />
+                  {getError("name") && (
+                    <span className="error-text">
+                      <AlertCircle size={14} />
+                      {getError("name")}
+                    </span>
+                  )}
+                </div>
 
                 <div className="form-group">
-
-                  <label htmlFor="email">
-                    Email Address *
-                  </label>
-
+                  <label htmlFor="email">Email Address *</label>
                   <input
                     id="email"
-                    type="email"
                     name="email"
+                    type="email"
                     value={formData.email}
                     onChange={handleChange}
                     onBlur={handleBlur}
-                    placeholder="example@email.com"
-                    className={getError("email") ? "error" : ""}
+                    placeholder="alex@example.com"
+                    className={getError("email") ? "input-error" : ""}
                   />
-
                   {getError("email") && (
-                    <span className="error-message">
+                    <span className="error-text">
+                      <AlertCircle size={14} />
                       {getError("email")}
                     </span>
                   )}
-
                 </div>
 
                 <div className="form-group">
-
-                  <label htmlFor="phone">
-                    Phone Number *
-                  </label>
-
+                  <label htmlFor="phone">Phone Number (10 digits) *</label>
                   <input
                     id="phone"
-                    type="tel"
                     name="phone"
+                    type="tel"
                     value={formData.phone}
                     onChange={handleChange}
                     onBlur={handleBlur}
-                    placeholder="10-digit phone number"
-                    className={getError("phone") ? "error" : ""}
+                    placeholder="9876543210"
+                    className={getError("phone") ? "input-error" : ""}
                   />
-
                   {getError("phone") && (
-                    <span className="error-message">
+                    <span className="error-text">
+                      <AlertCircle size={14} />
                       {getError("phone")}
                     </span>
                   )}
-
                 </div>
 
-              </div>
-
-              <div className="form-group">
-
-                <label htmlFor="address">
-                  Residential Address *
-                </label>
-
-                <textarea
-                  id="address"
-                  name="address"
-                  rows={4}
-                  value={formData.address}
-                  onChange={handleChange}
-                  onBlur={handleBlur}
-                  placeholder="Enter residential address"
-                  className={getError("address") ? "error" : ""}
-                />
-
-                {getError("address") && (
-                  <span className="error-message">
-                    {getError("address")}
-                  </span>
-                )}
-
-              </div>
-
-              <div className="form-group">
-
-                <label htmlFor="service">
-                  Service Type *
-                </label>
-
-                <select
-                  id="service"
-                  name="service"
-                  value={formData.service}
-                  onChange={handleChange}
-                  onBlur={handleBlur}
-                  className={getError("service") ? "error" : ""}
-                >
-
-                  <option value="">
-                    Select a service
-                  </option>
-
-                  <option value="standard">
-                    Standard Service
-                  </option>
-
-                  <option value="premium">
-                    Premium Service
-                  </option>
-
-                </select>
-
-                {getError("service") && (
-                  <span className="error-message">
-                    {getError("service")}
-                  </span>
-                )}
-
-              </div>
-
-            </>
-
-          )}
-
-          {/* STEP 2 */}
-
-          {step === 2 && (
-
-            <>
-
-              <h2>Supporting Documents</h2>
-
-              <p className="form-description">
-                Select the required synthetic documents
-                for your chosen service.
-              </p>
-
-              {requiredDocuments.map((document) => (
-
-                <div
-                  className="document-box"
-                  key={document.key}
-                >
-
-                  <div className="document-heading">
-
-                    <FileText size={24} />
-
-                    <strong>
-                      {document.label} *
-                    </strong>
-
-                  </div>
-
-                  {formData.documents[document.key] ? (
-
-                    <div className="uploaded-document">
-
-                      <CheckCircle size={22} />
-
-                      <span>
-                        {formData.documents[document.key].name}
-                      </span>
-
-                      <button
-                        type="button"
-                        className="remove-button"
-                        onClick={() =>
-                          removeDocument(document.key)
-                        }
-                      >
-                        Remove
-                      </button>
-
-                    </div>
-
-                  ) : (
-
-                    <label className="upload-area">
-
-                      <Upload size={30} />
-
-                      <strong>
-                        Click to select document
-                      </strong>
-
-                      <small>
-                        PDF, JPG or PNG — Maximum 5 MB
-                      </small>
-
-                      <input
-                        type="file"
-                        accept=".pdf,.jpg,.jpeg,.png"
-                        aria-label={`Upload ${document.label}`}
-                        onChange={(e) =>
-                          handleDocumentUpload(
-                            document.key,
-                            e.target.files[0]
-                          )
-                        }
-                      />
-
-                    </label>
-
+                <div className="form-group">
+                  <label htmlFor="service">Service Type *</label>
+                  <select
+                    id="service"
+                    name="service"
+                    value={formData.service}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    className={getError("service") ? "input-error" : ""}
+                  >
+                    <option value="">Select Service Tier</option>
+                    <option value="standard">Standard (ID + Address Proof)</option>
+                    <option value="premium">Premium (ID + Address + Income Proof)</option>
+                  </select>
+                  {getError("service") && (
+                    <span className="error-text">
+                      <AlertCircle size={14} />
+                      {getError("service")}
+                    </span>
                   )}
-
-                  {(fileErrors[document.key] ||
-                    getError(document.key)) && (
-
-                    <p className="error-message">
-
-                      {fileErrors[document.key] ||
-                        getError(document.key)}
-
-                    </p>
-
-                  )}
-
                 </div>
 
-              ))}
-
-            </>
-
-          )}
-
-          {/* STEP 3 */}
-
-          {step === 3 && (
-
-            <>
-
-              <h2>Review Your Application</h2>
-
-              <p className="form-description">
-                Verify your information before submission.
-              </p>
-
-              <div className="review-details">
-
-                <div>
-                  <span>Full Name</span>
-                  <strong>{formData.name}</strong>
-                </div>
-
-                <div>
-                  <span>Email Address</span>
-                  <strong>{formData.email}</strong>
-                </div>
-
-                <div>
-                  <span>Phone Number</span>
-                  <strong>{formData.phone}</strong>
-                </div>
-
-                <div>
-                  <span>Residential Address</span>
-                  <strong>{formData.address}</strong>
-                </div>
-
-                <div>
-                  <span>Service Type</span>
-                  <strong>{formData.service}</strong>
-                </div>
-
-              </div>
-
-              <h3>Selected Documents</h3>
-
-              {requiredDocuments.map((document) => (
-
-                <div
-                  className="review-document"
-                  key={document.key}
-                >
-
-                  <CheckCircle
-                    size={20}
-                    className="text-success"
+                <div className="form-group full-width">
+                  <label htmlFor="address">Residential Address *</label>
+                  <textarea
+                    id="address"
+                    name="address"
+                    rows={3}
+                    value={formData.address}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    placeholder="21 Sample Street, Demo City, Postal Code"
+                    className={getError("address") ? "input-error" : ""}
                   />
-
-                  <span>{document.label}</span>
-
-                  <strong>
-                    {formData.documents[document.key]?.name ||
-                      "Missing"}
-                  </strong>
-
+                  {getError("address") && (
+                    <span className="error-text">
+                      <AlertCircle size={14} />
+                      {getError("address")}
+                    </span>
+                  )}
                 </div>
-
-              ))}
-
-              {validation.canSubmit && (
-
-                <div className="ready-message">
-
-                  <CheckCircle size={24} />
-
-                  All required information has
-                  passed validation.
-
-                </div>
-
-              )}
-
+              </div>
             </>
-
           )}
 
-          {/* Form Buttons */}
+          {/* Step 2: Document Uploads */}
+          {step === 2 && (
+            <>
+              <h2>2. Required Documents</h2>
+              <p className="form-description">
+                Upload your compliance documents. Standard accounts require Identity and Address proofs; Premium accounts also require Income proof. Documents are securely stored in authenticated Cloudinary storage.
+              </p>
 
-          <div className="application-actions">
+              {requiredDocuments.map((doc) => {
+                const currentDocFile = formData.documents[doc.key];
+                const meta = uploadedMeta[doc.key];
+                const isUploading = !!uploadingDocs[doc.key];
+                const progress = uploadProgress[doc.key];
 
+                return (
+                  <DocumentUploader
+                    key={doc.key}
+                    documentKey={doc.key}
+                    label={doc.label}
+                    description={`Upload clear PDF, JPG or PNG of your ${doc.label.toLowerCase()} (Max 5 MB)`}
+                    currentFile={currentDocFile}
+                    uploadedMetadata={meta}
+                    onFileSelect={handleDocumentSelect}
+                    onRemove={removeDocument}
+                    isUploading={isUploading}
+                    uploadProgress={progress}
+                  />
+                );
+              })}
+            </>
+          )}
+
+          {/* Step 3: Review & Submit */}
+          {step === 3 && (
+            <>
+              <h2>3. Review & Submit</h2>
+              <p className="form-description">
+                Verify all information before submitting your application for compliance review.
+              </p>
+
+              <div className="review-summary" style={{ marginBottom: '24px' }}>
+                <h3 style={{ fontSize: '1.05rem', marginBottom: '12px' }}>Applicant Details</h3>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, 1fr)',
+                    gap: '12px',
+                    backgroundColor: '#f8fafc',
+                    padding: '16px',
+                    borderRadius: '8px',
+                    fontSize: '0.9rem'
+                  }}
+                >
+                  <div>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Full Name</span>
+                    <div><strong>{formData.name}</strong></div>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Email</span>
+                    <div><strong>{formData.email}</strong></div>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Phone</span>
+                    <div><strong>{formData.phone}</strong></div>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Service Tier</span>
+                    <div style={{ textTransform: 'uppercase' }}><strong>{formData.service}</strong></div>
+                  </div>
+                  <div style={{ gridColumn: 'span 2' }}>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Address</span>
+                    <div><strong>{formData.address}</strong></div>
+                  </div>
+                </div>
+              </div>
+
+              <h3 style={{ fontSize: '1.05rem', marginBottom: '12px' }}>Attached Documents</h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '24px' }}>
+                {requiredDocuments.map((doc) => {
+                  const docFile = formData.documents[doc.key];
+                  const isPresent = !!docFile;
+
+                  return (
+                    <div
+                      key={doc.key}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '12px 16px',
+                        borderRadius: '6px',
+                        backgroundColor: isPresent ? '#f0fdf4' : '#fff7ed',
+                        border: `1px solid ${isPresent ? '#bbf7d0' : '#ffedd5'}`
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        {isPresent ? (
+                          <CheckCircle size={18} color="var(--success)" />
+                        ) : (
+                          <AlertCircle size={18} color="var(--warning)" />
+                        )}
+                        <strong>{doc.label}</strong>
+                      </div>
+                      <span style={{ fontSize: '0.85rem', color: isPresent ? 'var(--success)' : 'var(--warning)', fontWeight: 600 }}>
+                        {isPresent ? (docFile.name || docFile.originalName || "Uploaded") : "Missing"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {validation.canSubmit ? (
+                <div
+                  style={{
+                    backgroundColor: '#ecfdf5',
+                    color: '#065f46',
+                    padding: '14px 18px',
+                    borderRadius: '8px',
+                    border: '1px solid #a7f3d0',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    marginBottom: '20px'
+                  }}
+                >
+                  <CheckCircle size={22} color="#059669" />
+                  <div>
+                    <strong>Application is 100% complete and valid!</strong>
+                    <div style={{ fontSize: '0.85rem' }}>
+                      Ready for employee review. Click Submit below to finalize.
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    backgroundColor: '#fffbeb',
+                    color: '#92400e',
+                    padding: '14px 18px',
+                    borderRadius: '8px',
+                    border: '1px solid #fef3c7',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    marginBottom: '20px'
+                  }}
+                >
+                  <AlertCircle size={22} color="#d97706" />
+                  <div>
+                    <strong>Application cannot be submitted yet.</strong>
+                    <div style={{ fontSize: '0.85rem' }}>
+                      Please resolve missing fields or documents before submitting. You may save your progress as a draft.
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Form Actions */}
+          <div className="application-actions" style={{ marginTop: '30px' }}>
             <button
               type="button"
               className="btn btn-secondary"
@@ -701,7 +749,6 @@ function ApplicationForm() {
             </button>
 
             {step < 3 ? (
-
               <button
                 type="button"
                 className="btn btn-primary"
@@ -710,149 +757,40 @@ function ApplicationForm() {
                 Continue
                 <ArrowRight size={18} />
               </button>
-
             ) : (
-
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!validation.canSubmit}
+                disabled={!validation.canSubmit || submitting}
                 onClick={handleSubmit}
               >
-                Submit Application
+                {submitting ? "Submitting..." : "Submit Application"}
                 <CheckCircle size={18} />
               </button>
-
             )}
-
           </div>
-
         </div>
 
-        {/* Completeness Sidebar */}
-
+        {/* Sidebar: Completeness + AI Assistant */}
         <aside className="application-sidebar">
+          {/* AI Assistant */}
+          <AIAssistant
+            validation={validation}
+            serviceType={formData.service}
+            applicationId={serverApp?._id}
+          />
 
-          <div className="card completeness-card">
-
-            <h3>Application Completeness</h3>
-
-            <div className="completeness-value">
-
-              {validation.completeness}%
-
-            </div>
-
-            <div
-              className="progress-track"
-              role="progressbar"
-              aria-label="Application completeness"
-              aria-valuenow={validation.completeness}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-
-              <div
-                className="progress-fill"
-                style={{
-                  width: `${validation.completeness}%`
-                }}
-              />
-
-            </div>
-
-            <p className="completion-summary">
-
-              {validation.completed} of{" "}
-              {validation.total} requirements completed
-
-            </p>
-
-            <div className="requirement-list">
-
-              {validation.requirements.map((item) => (
-
-                <div
-                  className="requirement-item"
-                  key={item.key}
-                >
-
-                  {item.valid ? (
-
-                    <CheckCircle
-                      size={19}
-                      className="text-success"
-                    />
-
-                  ) : (
-
-                    <AlertCircle
-                      size={19}
-                      className="text-warning"
-                    />
-
-                  )}
-
-                  <span>{item.label}</span>
-
-                  <span
-                    className={
-                      item.valid
-                        ? "text-success"
-                        : "text-warning"
-                    }
-                  >
-                    {item.valid ? "Done" : "Pending"}
-                  </span>
-
-                </div>
-
-              ))}
-
-            </div>
-
-          </div>
-
-          {/* Outstanding Requirements */}
-
-          <div className="card missing-card">
-
-            <h3>
-              <AlertCircle size={20} />
-              Outstanding Requirements
-            </h3>
-
-            {validation.missing.length > 0 ? (
-
-              validation.missing.map((item) => (
-
-                <div
-                  className="missing-item"
-                  key={item.key}
-                >
-                  {item.message}
-                </div>
-
-              ))
-
-            ) : (
-
-              <p className="text-success">
-                All requirements are satisfied.
-              </p>
-
-            )}
-
-          </div>
-
+          {/* Completeness Card */}
+          <CompletenessCard
+            validation={validation}
+            lastSaved={lastSaved}
+            saving={saving}
+            onSaveDraft={handleSaveDraft}
+          />
         </aside>
-
       </div>
-
     </main>
-
   );
-
 }
 
 export default ApplicationForm;

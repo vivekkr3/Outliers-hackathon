@@ -1,70 +1,55 @@
+import React from 'react';
+import { BrowserRouter, Routes, Route, NavLink } from 'react-router-dom';
 
-import {
-  BrowserRouter,
-  Routes,
-  Route,
-  NavLink
-} from "react-router-dom";
+import Navbar from './components/Navbar';
+import Home from './pages/Home';
+import ApplicationForm from './pages/ApplicationForm';
+import ApplicationStatus from './pages/ApplicationStatus';
+import EmployeeDashboard from './pages/EmployeeDashboard';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import ProtectedRoute from './components/ProtectedRoute';
 
-import ApplicationForm from "./pages/ApplicationForm";
-import Navbar from "./components/Navbar";
-import Home from "./pages/Home";
-
-
-
-function ApplicationStatus() {
-  return (
-    <main>
-      <h1>Track Your Application</h1>
-      <p>Check your application status.</p>
-    </main>
-  );
-}
-
-function EmployeeDashboard() {
-  return (
-    <main>
-      <h1>Employee Dashboard</h1>
-      <p>Review customer applications.</p>
-    </main>
-  );
-}
+import { AuthProvider } from './context/AuthContext';
+import { ApplicationProvider } from './context/ApplicationContext';
 
 function NotFound() {
   return (
-    <main>
-      <h1>404 - Page Not Found</h1>
-      <NavLink to="/">Return to Home</NavLink>
+    <main style={{ textAlign: 'center', padding: '80px 20px' }}>
+      <h1 style={{ fontSize: '2.5rem', marginBottom: '12px' }}>404 - Page Not Found</h1>
+      <p style={{ marginBottom: '24px' }}>The page you are looking for does not exist.</p>
+      <NavLink to="/" className="btn btn-primary">
+        Return to Home
+      </NavLink>
     </main>
   );
 }
 
 function App() {
   return (
-    <BrowserRouter>
-      <Navbar />
-
-      <Routes>
-        <Route path="/" element={<Home />} />
-
-        <Route
-          path="/apply"
-          element={<ApplicationForm />}
-        />
-
-        <Route
-          path="/status"
-          element={<ApplicationStatus />}
-        />
-
-        <Route
-          path="/admin"
-          element={<EmployeeDashboard />}
-        />
-
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </BrowserRouter>
+    <AuthProvider>
+      <ApplicationProvider>
+        <BrowserRouter>
+          <Navbar />
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/apply" element={<ApplicationForm />} />
+            <Route path="/status" element={<ApplicationStatus />} />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute roleRequired="EMPLOYEE">
+                  <EmployeeDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </BrowserRouter>
+      </ApplicationProvider>
+    </AuthProvider>
   );
 }
 
