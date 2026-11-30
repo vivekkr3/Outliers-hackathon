@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const mongoose = require('mongoose');
 
 const authRoutes = require('./routes/authRoutes');
 const applicationRoutes = require('./routes/applicationRoutes');
@@ -53,21 +54,33 @@ app.use(express.urlencoded({ extended: true, limit: '64kb' }));
 
 // Health Check
 app.get('/api/health', (req, res) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
-    database: 'mongodb',
+    database: isDbConnected ? 'connected' : 'disconnected (set MONGODB_URI in backend/.env)',
     cloudinary: isCloudinaryConfigured() ? 'active' : 'fallback-mock',
     ai: isGeminiConfigured() ? 'active' : 'deterministic-fallback'
   });
 });
 
+// Middleware to guard database-dependent routes if MongoDB is not connected
+const requireDB = (req, res, next) => {
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      message: 'MongoDB is not connected yet.',
+      detail: 'Please configure your MongoDB Atlas connection URI in backend/.env: MONGODB_URI=mongodb+srv://<user>:<password>@cluster.mongodb.net/onboardiq'
+    });
+  }
+  next();
+};
+
 // API Routes
-app.use('/api/auth', authRoutes);
-app.use('/api/applications', applicationRoutes);
-app.use('/api/applications/:id/documents', documentRoutes);
-app.use('/api', aiRoutes);
-app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/auth', requireDB, authRoutes);
+app.use('/api/applications', requireDB, applicationRoutes);
+app.use('/api/applications/:id/documents', requireDB, documentRoutes);
+app.use('/api', aiRoutes); // AI guidance & chat function with or without active database
+app.use('/api/dashboard', requireDB, dashboardRoutes);
 
 // 404 Route Handler
 app.use((req, res) => {
